@@ -1,4 +1,4 @@
-const CACHE = 'sibha-v1';
+const CACHE = 'sibha-v2';
 const ASSETS = [
   './',
   'index.html',
