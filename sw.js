@@ -1,4 +1,4 @@
-const VERSION = 'sibha-v10';
+const VERSION = 'sibha-v11';
 const CACHE = VERSION;
 const FILES = [
   './',
@@ -7,7 +7,7 @@ const FILES = [
   'app.js',
   'manifest.webmanifest',
   'data/adhkar.json',
-  'data/quran.json',
+  'data/quran-index.json',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/icon-maskable-512.png'

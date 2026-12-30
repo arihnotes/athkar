@@ -1,4 +1,4 @@
-/* سبحة وأذكار — offline app */
+/* سبحة وأذكار — offline-first app */
 (function () {
   'use strict';
 
@@ -6,21 +6,18 @@
   function ar(n) { return String(n).replace(/[0-9]/g, function (d) { return AR[+d]; }); }
   function $(s, r) { return (r || document).querySelector(s); }
   function el(tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 
   /* ---------------- storage ---------------- */
   var KEY = 'sibha.v1';
-  var state = { theme: 'auto', fs: 17, counters: {}, lastRead: null, installDismissed: false };
+  var state = { theme: 'auto', fs: 17, counters: {}, lastRead: null };
   try {
     var saved = JSON.parse(localStorage.getItem(KEY) || '{}');
     Object.keys(saved).forEach(function (k) { if (saved[k] !== undefined && saved[k] !== null) state[k] = saved[k]; });
   } catch (e) { }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { } }
 
-  var DATA = null, QURAN = null;
-  var DHIKR = {};      // id -> {item, section}
-  var QINDEX = null;   // normalized ayah index for search
-
-  /* ---------------- theme / font ---------------- */
+  /* ---------------- theme ---------------- */
   function applyTheme() {
     var t = state.theme;
     if (t === 'auto') {
@@ -33,21 +30,20 @@
     var meta = document.querySelector('meta[name=theme-color]');
     if (meta) meta.setAttribute('content', document.documentElement.getAttribute('data-theme') === 'dark' ? '#0d1412' : '#0f5c4e');
   }
+  applyTheme();
   if (window.matchMedia) {
     try { window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () { if (state.theme === 'auto') applyTheme(); }); } catch (e) { }
   }
-  applyTheme();
 
-  /* ---------------- toast ---------------- */
+  /* ---------------- toast / sheet ---------------- */
   var toastTimer = null;
   function toast(msg) {
     var t = $('#toast'); t.textContent = msg; t.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.classList.remove('show'); }, 1800);
+    toastTimer = setTimeout(function () { t.classList.remove('show'); }, 1900);
   }
   function buzz(p) { if (navigator.vibrate) { try { navigator.vibrate(p); } catch (e) { } } }
 
-  /* ---------------- sheet ---------------- */
   function openSheet(title, bodyNode) {
     $('#sheetTitle').textContent = title;
     var body = $('#sheetBody'); body.innerHTML = ''; body.appendChild(bodyNode);
@@ -57,19 +53,93 @@
   function closeSheet() { $('#sheet').hidden = true; document.body.style.overflow = ''; }
   $('#sheet').addEventListener('click', function (e) { if (e.target.dataset.close) closeSheet(); });
 
-  /* ---------------- data load ---------------- */
-  function loadData() {
-    return Promise.all([
-      fetch('data/adhkar.json').then(function (r) { return r.json(); }),
-      fetch('data/quran.json').then(function (r) { return r.json(); })
-    ]).then(function (res) {
-      DATA = res[0]; QURAN = res[1].surahs;
-      DATA.sections.forEach(function (s) {
-        var list = s.items || [];
-        if (s.groups) s.groups.forEach(function (g) { list = list.concat(g.items); });
-        list.forEach(function (it) { DHIKR[it.id] = { item: it, section: s }; });
-      });
-    });
+  /* ---------------- data layer ---------------- */
+  var ADHKAR = null, ADHKAR_P = null;
+  var DHIKR = {};
+  var QIDX = null, QIDX_P = null;
+  var CORPUS = null, CORPUS_P = null;
+  var SURA = {};
+
+  function fetchJSON(url, onProgress) {
+    var ctrl = ('AbortController' in window) ? new AbortController() : null;
+    var timer = setTimeout(function () { if (ctrl) ctrl.abort(); }, 30000);
+    var opts = ctrl ? { signal: ctrl.signal } : {};
+    return fetch(url, opts).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      var total = parseInt(res.headers.get('content-length') || '0', 10);
+      if (!res.body || !onProgress || !res.body.getReader) return res.json();
+      var reader = res.body.getReader(), chunks = [], got = 0;
+      return (function pump() {
+        return reader.read().then(function (r) {
+          if (r.done) {
+            var buf = new Uint8Array(got), pos = 0;
+            chunks.forEach(function (c) { buf.set(c, pos); pos += c.length; });
+            return JSON.parse(new TextDecoder('utf-8').decode(buf));
+          }
+          chunks.push(r.value); got += r.value.length;
+          if (total) onProgress(Math.min(got / total, 1));
+          return pump();
+        });
+      })();
+    }).then(function (d) { clearTimeout(timer); return d; },
+      function (e) { clearTimeout(timer); throw e; });
+  }
+
+  function loadAdhkar(onProgress) {
+    if (ADHKAR) return Promise.resolve(ADHKAR);
+    if (!ADHKAR_P) {
+      ADHKAR_P = fetchJSON('data/adhkar.json', onProgress).then(function (d) {
+        ADHKAR = d;
+        d.sections.forEach(function (s) {
+          var list = s.items || [];
+          if (s.groups) s.groups.forEach(function (g) { list = list.concat(g.items); });
+          list.forEach(function (it) { DHIKR[it.id] = { item: it, section: s }; });
+        });
+        return d;
+      }, function (e) { ADHKAR_P = null; throw e; });
+    }
+    return ADHKAR_P;
+  }
+
+  function loadQIndex() {
+    if (QIDX) return Promise.resolve(QIDX);
+    if (!QIDX_P) {
+      QIDX_P = fetchJSON('data/quran-index.json').then(function (d) {
+        QIDX = d.surahs; return QIDX;
+      }, function (e) { QIDX_P = null; throw e; });
+    }
+    return QIDX_P;
+  }
+
+  function loadSurah(n, onProgress) {
+    if (SURA[n]) return Promise.resolve(SURA[n]);
+    return fetchJSON('data/surahs/' + n + '.json', onProgress).then(function (d) { SURA[n] = d; return d; });
+  }
+
+  function loadCorpus(onProgress) {
+    if (CORPUS) return Promise.resolve(CORPUS);
+    if (!CORPUS_P) {
+      CORPUS_P = fetchJSON('data/quran.json', onProgress).then(function (d) {
+        CORPUS = d.surahs.map(function (s) {
+          return { n: s.n, name: s.name, ayat: s.ayat.map(function (t, i) { return { a: i + 1, t: t, n: norm(t) }; }) };
+        });
+        return CORPUS;
+      }, function (e) { CORPUS_P = null; throw e; });
+    }
+    return CORPUS_P;
+  }
+
+  /* ---------------- loading / error views ---------------- */
+  function loadCard(msg) {
+    return '<div class="load-card"><div class="spinner"></div><p>' + esc(msg) + '</p>' +
+      '<div class="bar"><i id="loadBar" style="width:8%"></i></div></div>';
+  }
+  function errCard(msg, retryAttr) {
+    return '<div class="load-card"><p class="err">' + esc(msg) + '</p>' +
+      (retryAttr ? '<button class="btn primary" ' + retryAttr + '>حاول تاني</button>' : '') + '</div>';
+  }
+  function setBar(pct) {
+    var b = $('#loadBar'); if (b) b.style.width = Math.max(8, Math.round(pct * 100)) + '%';
   }
 
   /* ---------------- router ---------------- */
@@ -84,7 +154,6 @@
     window.onscroll = null;
     $('#backBtn').hidden = parts.length === 0;
     window.scrollTo(0, 0);
-    if (!DATA) { view.innerHTML = '<p class="empty">جارٍ التحميل…</p>'; return; }
     if (parts.length === 0) { $('#title').textContent = 'سبحة وأذكار'; renderHome(view); return; }
     if (parts[0] === 's') { renderSection(view, parts[1]); return; }
     if (parts[0] === 'c') { renderCounter(view, parts[1]); return; }
@@ -92,9 +161,7 @@
     if (parts[0] === 'about') { renderAbout(view); return; }
     go('');
   }
-  $('#backBtn').addEventListener('click', function () {
-    if (history.length > 1) history.back(); else go('');
-  });
+  $('#backBtn').addEventListener('click', function () { if (history.length > 1) history.back(); else go(''); });
   $('#settingsBtn').addEventListener('click', openSettings);
 
   /* ---------------- home ---------------- */
@@ -106,8 +173,7 @@
       { id: 'adhkar', em: '🤍', t: 'أذكار', s: 'أذكار اليوم والليلة' },
       { id: 'dua', em: '🤲', t: 'أدعية', s: 'من القرآن والسنة' }
     ];
-    var html = '' +
-      '<div class="hero">' +
+    var html = '<div class="hero">' +
       '<p class="bism">بِسْمِ اللَّهِ الرَّحْمَنِ الرَّحِيمِ</p>' +
       '<h2>سبحة وأذكار</h2>' +
       '<p>عدّاد تسبيح لكل ذكر، وأذكار الصباح والمساء، وأدعية، والقرآن الكريم كامل مكتوب — كل ده شغال من غير إنترنت.</p>' +
@@ -121,41 +187,49 @@
     html += '<a class="tile wide" href="#/about"><span class="em">ℹ️</span><span><span class="t">عن التطبيق والمصادر</span>' +
       '<span class="s" style="display:block">مصدر كل نص، وطريقة التثبيت</span></span></a>';
     html += '</div>';
-    if (state.lastRead) {
-      var s = QURAN[state.lastRead.s - 1];
-      if (s) {
-        html += '<a class="row" href="#/q/' + state.lastRead.s + '/' + state.lastRead.a + '" style="margin-top:14px">' +
-          '<span class="num">' + ar(state.lastRead.s) + '</span>' +
-          '<span class="body"><span class="t">متابعة القراءة</span>' +
-          '<span class="s">سورة ' + s.name + ' — الآية ' + ar(state.lastRead.a) + '</span></span>' +
-          '<span class="chev"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span></a>';
-      }
+    var lr = state.lastRead;
+    if (lr && lr.s) {
+      html += '<a class="row" href="#/q/' + lr.s + '/' + (lr.a || 1) + '" style="margin-top:14px">' +
+        '<span class="num">' + ar(lr.s) + '</span>' +
+        '<span class="body"><span class="t">متابعة القراءة</span>' +
+        '<span class="s">' + esc(lr.name || 'سورة') + ' — الآية ' + ar(lr.a || 1) + '</span></span>' +
+        '<span class="chev"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span></a>';
     }
     view.innerHTML = html;
   }
 
   /* ---------------- section ---------------- */
   function renderSection(view, id) {
-    var sec = DATA.sections.filter(function (s) { return s.id === id; })[0];
+    var titles = { tasbih: 'تسبيح', morning: 'أذكار الصباح', evening: 'أذكار المساء', adhkar: 'أذكار', dua: 'أدعية' };
+    $('#title').textContent = titles[id] || 'أذكار';
+    if (!ADHKAR) {
+      view.innerHTML = loadCard('جارٍ تحميل الأذكار…');
+      loadAdhkar(setBar).then(function () { if (location.hash.indexOf('#/s/' + id) === 0) renderSection(view, id); })
+        .catch(function () {
+          view.innerHTML = errCard('مش قادر أحمّل الأذكار. اتأكد من النت وحاول تاني.', 'data-retry="section:' + id + '"');
+          var b = view.querySelector('[data-retry]');
+          if (b) b.addEventListener('click', function () { renderSection(view, id); });
+        });
+      return;
+    }
+    var sec = ADHKAR.sections.filter(function (s) { return s.id === id; })[0];
     if (!sec) { go(''); return; }
-    $('#title').textContent = sec.title;
-    var html = '<div class="section-head"><div class="src"><b>المصدر:</b> ' + sec.source + '</div></div>';
+    var html = '<div class="section-head"><div class="src"><b>المصدر:</b> ' + esc(sec.source) + '</div></div>';
     if (sec.groups) {
       sec.groups.forEach(function (g) {
-        html += '<h3 class="group-title">' + g.title + '</h3>';
-        html += '<div class="list">';
-        g.items.forEach(function (it) { html += dhikrCard(it, sec); });
+        html += '<h3 class="group-title">' + esc(g.title) + '</h3><div class="list">';
+        g.items.forEach(function (it) { html += dhikrCard(it); });
         html += '</div>';
       });
     } else {
       html += '<div class="list">';
-      sec.items.forEach(function (it) { html += dhikrCard(it, sec); });
+      sec.items.forEach(function (it) { html += dhikrCard(it); });
       html += '</div>';
     }
     view.innerHTML = html;
   }
 
-  function dhikrCard(it, sec) {
+  function dhikrCard(it) {
     var c = state.counters[it.id];
     var counted = c && c.n ? '<span class="chip">عدّيت ' + c.n + '</span>' : '';
     var ref = it.ref ? '<span class="chip ref">' + esc(it.ref) + '</span>' : '';
@@ -169,23 +243,27 @@
       '</div></div>';
   }
 
-  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
-
   /* ---------------- counter ---------------- */
-  var counterState = null; // {id, n, t}
+  var counterState = null;
 
   function getCounter(id) {
     var it = DHIKR[id] && DHIKR[id].item;
     var c = state.counters[id] || {};
-    return {
-      id: id,
-      n: c.n || 0,
-      t: (c.t === undefined ? (it ? it.count : 0) : c.t)
-    };
+    return { id: id, n: c.n || 0, t: (c.t === undefined ? (it ? it.count : 0) : c.t) };
   }
   function setCounter(c) { state.counters[c.id] = { n: c.n, t: c.t }; save(); }
 
   function renderCounter(view, id) {
+    if (!ADHKAR) {
+      $('#title').textContent = 'تسبيح';
+      view.innerHTML = loadCard('جارٍ التحميل…');
+      loadAdhkar(setBar).then(function () { renderCounter(view, id); }).catch(function () {
+        view.innerHTML = errCard('مش قادر أحمّل البيانات. اتأكد من النت وحاول تاني.', 'data-retry="1"');
+        var b = view.querySelector('[data-retry]');
+        if (b) b.addEventListener('click', function () { renderCounter(view, id); });
+      });
+      return;
+    }
     var entry = DHIKR[id];
     if (!entry) { go(''); return; }
     var it = entry.item;
@@ -198,7 +276,7 @@
     html += '<button class="tap-area" id="tapArea" aria-label="عدّ">' +
       '<svg class="ring" viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="54"/>' +
       '<circle class="bar" id="ringBar" cx="60" cy="60" r="54"/></svg>' +
-      '<span class="tap-inner"><span class="count" id="countNum">٠</span>' +
+      '<span class="tap-inner"><span class="count" id="countNum">0</span>' +
       '<span class="hint" id="countHint">دوس على الدايرة</span></span></button>';
     html += '<div class="progress-line" id="progLine"></div>';
     html += '<div class="counter-actions">' +
@@ -207,8 +285,7 @@
       '</div></div>';
     view.innerHTML = html;
 
-    var area = $('#tapArea');
-    area.addEventListener('click', function () { increment(); });
+    $('#tapArea').addEventListener('click', increment);
     $('#resetBtn').addEventListener('click', function () {
       counterState.n = 0; setCounter(counterState); paintCounter(false); toast('اتصفّرت');
     });
@@ -232,7 +309,6 @@
     if (animate) { area.classList.remove('pulse'); void area.offsetWidth; area.classList.add('pulse'); }
   }
 
-  var lastDone = {};
   function increment() {
     var wasDone = counterState.t > 0 && counterState.n >= counterState.t;
     counterState.n++;
@@ -271,16 +347,25 @@
     openSheet('العدد', box);
   }
 
-  /* ---------------- quran ---------------- */
+  /* ---------------- quran list ---------------- */
   function renderQuranList(view) {
     $('#title').textContent = 'القرآن الكريم';
+    if (!QIDX) {
+      view.innerHTML = loadCard('جارٍ تحميل قائمة السور…');
+      loadQIndex().then(function () { renderQuranList(view); }).catch(function () {
+        view.innerHTML = errCard('مش قادر أحمّل قائمة السور. اتأكد من النت وحاول تاني.', 'data-retry="1"');
+        var b = view.querySelector('[data-retry]');
+        if (b) b.addEventListener('click', function () { renderQuranList(view); });
+      });
+      return;
+    }
     var html = '<div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16.5 16.5L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' +
       '<input id="q" type="search" placeholder="ابحث في آيات القرآن" enterkeyhint="search" autocomplete="off"></div>';
     html += '<div id="qResults"></div><div id="qList" class="list">';
-    QURAN.forEach(function (s) {
+    QIDX.forEach(function (s) {
       html += '<a class="row" href="#/q/' + s.n + '"><span class="num">' + ar(s.n) + '</span>' +
-        '<span class="body"><span class="t">سورة ' + s.name + '</span>' +
-        '<span class="s">' + ar(s.ayat.length) + ' آية</span></span>' +
+        '<span class="body"><span class="t">سورة ' + esc(s.name) + '</span>' +
+        '<span class="s">' + ar(s.c) + ' آية</span></span>' +
         '<span class="chev"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span></a>';
     });
     html += '</div>';
@@ -290,7 +375,8 @@
     input.addEventListener('input', function () {
       clearTimeout(timer);
       var v = input.value.trim();
-      timer = setTimeout(function () { searchQuran(v); }, 180);
+      if (!v) { $('#qResults').innerHTML = ''; $('#qList').classList.remove('hidden'); return; }
+      timer = setTimeout(function () { searchQuran(v); }, 220);
     });
   }
 
@@ -302,37 +388,60 @@
 
   function searchQuran(q) {
     var res = $('#qResults'), list = $('#qList');
-    if (!q || norm(q).length < 2) { res.innerHTML = ''; list.classList.remove('hidden'); return; }
     list.classList.add('hidden');
-    if (!QINDEX) {
-      QINDEX = [];
-      QURAN.forEach(function (s) { s.ayat.forEach(function (a, i) { QINDEX.push({ s: s.n, name: s.name, a: i + 1, t: a, n: norm(a) }); }); });
+    if (!CORPUS) {
+      res.innerHTML = loadCard('جارٍ تحميل فهرس البحث لأول مرة…');
+      loadCorpus(setBar).then(function () { searchQuran(q); }).catch(function () {
+        res.innerHTML = errCard('البحث محتاج تحميل الفهرس مرة واحدة، والتحميل فشل. حاول تاني.', 'data-retry="1"');
+        var b = res.querySelector('[data-retry]');
+        if (b) b.addEventListener('click', function () { searchQuran(q); });
+      });
+      return;
     }
-    var nq = norm(q), out = [], seen = 0;
-    for (var i = 0; i < QINDEX.length && out.length < 80; i++) {
-      var idx = QINDEX[i].n.indexOf(nq);
-      if (idx >= 0) { out.push({ r: QINDEX[i], idx: idx }); seen++; }
+    var nq = norm(q), out = [];
+    if (nq.length < 2) { res.innerHTML = '<p class="empty">اكتب كلمتين على الأقل</p>'; return; }
+    for (var i = 0; i < CORPUS.length && out.length < 80; i++) {
+      var s = CORPUS[i];
+      for (var j = 0; j < s.ayat.length && out.length < 80; j++) {
+        var idx = s.ayat[j].n.indexOf(nq);
+        if (idx >= 0) out.push({ s: s, a: s.ayat[j], idx: idx });
+      }
     }
     if (!out.length) { res.innerHTML = '<p class="empty">مفيش آية فيها «' + esc(q) + '»</p>'; return; }
-    var html = '<p class="empty" style="padding:6px 0">' + ar(seen) + ' نتيجة</p><div class="list">';
+    var html = '<p class="empty" style="padding:6px 0">' + out.length + ' نتيجة</p><div class="list">';
     out.forEach(function (o) {
-      var r = o.r;
-      var pre = r.t.slice(0, Math.max(0, o.idx - 12)), hit = r.t.substr(o.idx, nq.length), post = r.t.slice(o.idx + nq.length);
-      html += '<a class="row" href="#/q/' + r.s + '/' + r.a + '"><span class="body">' +
+      var pre = o.a.t.slice(0, Math.max(0, o.idx - 12)), hit = o.a.t.substr(o.idx, nq.length), post = o.a.t.slice(o.idx + nq.length);
+      html += '<a class="row" href="#/q/' + o.s.n + '/' + o.a.a + '"><span class="body">' +
         '<span class="t" style="font-family:\'Noto Naskh Arabic\',serif">…' + esc(pre) + '<mark>' + esc(hit) + '</mark>' + esc(post.slice(0, 90)) + '…</span>' +
-        '<span class="s">سورة ' + r.name + ' — الآية ' + ar(r.a) + '</span></span></a>';
+        '<span class="s">سورة ' + esc(o.s.name) + ' — الآية ' + ar(o.a.a) + '</span></span></a>';
     });
     res.innerHTML = html + '</div>';
   }
 
+  /* ---------------- surah reader ---------------- */
   function renderSurah(view, n, aya) {
-    var s = QURAN[n - 1];
-    if (!s) { go('#/q'); return; }
+    var name = 'سورة';
+    if (QIDX && QIDX[n - 1]) name = 'سورة ' + QIDX[n - 1].name;
+    $('#title').textContent = name;
+    if (!SURA[n]) {
+      view.innerHTML = loadCard('جارٍ تحميل ' + name + '…');
+      loadSurah(n, setBar).then(function (s) { drawSurah(view, s, aya); })
+        .catch(function () {
+          view.innerHTML = errCard('مش قادر أحمّل ' + name + '. اتأكد من النت وحاول تاني.', 'data-retry="1"');
+          var b = view.querySelector('[data-retry]');
+          if (b) b.addEventListener('click', function () { renderSurah(view, n, aya); });
+        });
+      return;
+    }
+    drawSurah(view, SURA[n], aya);
+  }
+
+  function drawSurah(view, s, aya) {
     $('#title').textContent = 'سورة ' + s.name;
     var html = '<div class="reader-tools">' +
       '<button class="btn" id="fMinus">أ−</button>' +
       '<button class="btn" id="fPlus">أ+</button></div>';
-    if (n !== 1 && n !== 9) html += '<div class="basmala">بِسْمِ اللَّهِ الرَّحْمَنِ الرَّحِيمِ</div>';
+    if (s.n !== 1 && s.n !== 9) html += '<div class="basmala">بِسْمِ اللَّهِ الرَّحْمَنِ الرَّحِيمِ</div>';
     html += '<div class="card"><p style="margin:0">';
     s.ayat.forEach(function (t, i) {
       html += '<span class="aya" id="a' + (i + 1) + '">' + esc(t) + '</span>' +
@@ -340,16 +449,16 @@
     });
     html += '</p></div>';
     html += '<div class="card-actions" style="margin-top:14px">' +
-      (n < 114 ? '<button class="btn block" id="nextS">السورة التالية ←</button>' : '') +
-      (n > 1 ? '<button class="btn block" id="prevS">→ السورة السابقة</button>' : '') + '</div>';
+      (s.n < 114 ? '<button class="btn block" id="nextS">السورة التالية ←</button>' : '') +
+      (s.n > 1 ? '<button class="btn block" id="prevS">→ السورة السابقة</button>' : '') + '</div>';
     view.innerHTML = html;
 
     $('#fMinus').addEventListener('click', function () { setFont(state.fs - 1); });
     $('#fPlus').addEventListener('click', function () { setFont(state.fs + 1); });
-    if ($('#nextS')) $('#nextS').addEventListener('click', function () { go('#/q/' + (n + 1)); });
-    if ($('#prevS')) $('#prevS').addEventListener('click', function () { go('#/q/' + (n - 1)); });
+    if ($('#nextS')) $('#nextS').addEventListener('click', function () { go('#/q/' + (s.n + 1)); });
+    if ($('#prevS')) $('#prevS').addEventListener('click', function () { go('#/q/' + (s.n - 1)); });
 
-    state.lastRead = { s: n, a: aya || 1 }; save();
+    state.lastRead = { s: s.n, a: aya || 1, name: s.name }; save();
     if (aya) {
       var target = $('#a' + aya);
       if (target) {
@@ -360,7 +469,6 @@
         }, 60);
       }
     }
-    // remember furthest visible ayah
     var ticking = false;
     window.onscroll = function () {
       if (ticking) return;
@@ -372,30 +480,35 @@
         for (var i = 0; i < ayas.length; i++) {
           if (ayas[i].getBoundingClientRect().top < 140) best = i + 1; else break;
         }
-        if (!state.lastRead || state.lastRead.s !== n || state.lastRead.a !== best) {
-          state.lastRead = { s: n, a: best }; save();
+        if (!state.lastRead || state.lastRead.s !== s.n || state.lastRead.a !== best) {
+          state.lastRead = { s: s.n, a: best, name: s.name }; save();
         }
       }, 400);
     };
   }
 
-  function setFont(px) {
-    state.fs = Math.max(14, Math.min(26, px)); save(); applyTheme();
-  }
+  function setFont(px) { state.fs = Math.max(14, Math.min(26, px)); save(); applyTheme(); }
 
   /* ---------------- about ---------------- */
+  var SOURCES = [
+    { name: 'القرآن الكريم', detail: 'نص تنزيل العثماني (Uthmani) — مشروع تنزيل، رخصة المشاع الإبداعي ٣.٠ مع نسبة المصدر', url: 'https://tanzil.net', url_label: 'tanzil.net' },
+    { name: 'الأذكار والأدعية', detail: 'حصن المسلم من أذكار الكتاب والسنة — سعيد بن علي بن وهف القحطاني' },
+    { name: 'الأذكار النووية', detail: 'الأذكار للإمام يحيى بن شرف النووي — مرجع الأذكار والأدعية الواردة هنا' }
+  ];
+
   function renderAbout(view) {
     $('#title').textContent = 'عن التطبيق';
     var html = '<div class="about">' +
       '<p><b>سبحة وأذكار</b> تطبيق مجاني يعمل بدون إنترنت بعد تثبيته على الموبايل: عدّاد تسبيح لكل ذكر، وأذكار الصباح والمساء، وأذكار اليوم والليلة، وأدعية، والقرآن الكريم كاملًا مكتوبًا.</p>' +
       '<p>مفيش إعلانات، ومفيش تسجيل، ومفيش أي بيانات بتخرج من جهازك. العدّادات وإعداداتك محفوظة على جهازك بس.</p>' +
       '<h3>المصادر</h3>';
-    (DATA.sources || []).forEach(function (s) {
+    SOURCES.forEach(function (s) {
       var link = s.url ? ' <a href="' + s.url + '" target="_blank" rel="noopener">' + esc(s.url_label || s.url) + '</a>' : '';
       html += '<div class="src-card"><b>' + esc(s.name) + '</b><span>' + esc(s.detail) + link + '</span></div>';
     });
     html += '<h3>الاستخدام</h3>' +
-      '<p>من أي ذكر اضغط «سبّح» تفتح السبحة. دوس على الدايرة عشان تعد، وزر «تصفير» يرجّع العدّاد من الأول، وزر «العدد» بيخليك تحدد العدد اللي عايز توصله (٣٣، ١٠٠، ١٠٠٠، أو عدد مخصص).</p>' +
+      '<p>من أي ذكر اضغط «سبّح» تفتح السبحة. دوس على الدايرة عشان تعد، وزر «تصفير» يرجّع العدّاد من الأول، وزر «العدد» بيخليك تحدد العدد اللي عايز توصله (33، 100، 1000، أو عدد مخصص).</p>' +
+      '<p>القرآن بيتحمّل سورة سورة أول مرة تفتحها، وبعد كده بتفضل محفوظة على جهازك وتفتح من غير نت.</p>' +
       '<h3>التثبيت على الأندرويد</h3>' +
       '<p>افتح اللينك من كروم، وبعدين من قائمة النقط الثلاثة اختار «إضافة إلى الشاشة الرئيسية» أو «تثبيت التطبيق». بعد كده يفتح من غير نت.</p>' +
       '<div class="install-banner" id="installBox"><p>تقدر تثبّت التطبيق على الشاشة الرئيسية وتستخدمه من غير إنترنت.</p>' +
@@ -417,10 +530,9 @@
   /* ---------------- settings ---------------- */
   function openSettings() {
     var box = el('div');
-    var themes = [['auto', 'تلقائي'], ['light', 'فاتح'], ['dark', 'غامق']];
     box.appendChild(el('h3', 'group-title', 'المظهر'));
     var seg = el('div', 'seg');
-    themes.forEach(function (t) {
+    [['auto', 'تلقائي'], ['light', 'فاتح'], ['dark', 'غامق']].forEach(function (t) {
       var b = el('button', state.theme === t[0] ? 'on' : '', t[1]);
       b.addEventListener('click', function () {
         state.theme = t[0]; save(); applyTheme();
@@ -466,20 +578,19 @@
   var deferredPrompt = null;
   window.addEventListener('beforeinstallprompt', function (e) {
     e.preventDefault(); deferredPrompt = e;
-    if (location.hash.indexOf('about') >= 0) renderAbout($('#view'));
   });
+
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSheet(); });
 
   /* ---------------- boot ---------------- */
-  loadData().then(function () {
-    route();
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('sw.js').catch(function () { });
-    }
-  }).catch(function () {
-    $('#view').innerHTML = '<p class="empty">مش قادر أحمّل البيانات. اقفل التطبيق وافتحه تاني.</p>';
-  });
-
-  document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape') closeSheet();
-  });
+  // 1) paint the UI immediately (no network needed for the shell/home)
+  route();
+  // 2) register the service worker right away so the shell is cached even if data fails
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(function () { });
+  }
+  // 3) warm the small adhkar file in the background
+  loadAdhkar().then(function () {
+    if (location.hash.indexOf('#/s/') === 0 || location.hash.indexOf('#/c/') === 0) route();
+  }).catch(function () { });
 })();

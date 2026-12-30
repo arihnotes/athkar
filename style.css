@@ -271,3 +271,20 @@ mark{background:color-mix(in srgb,var(--gold) 35%, transparent);color:inherit;bo
   .grid{grid-template-columns:1fr 1fr 1fr}
   .tile.wide{grid-column:1 / -1}
 }
+
+/* ---------- loading / error ---------- */
+.load-card{
+  background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+  padding:26px 18px;text-align:center;box-shadow:var(--shadow);
+  display:flex;flex-direction:column;align-items:center;gap:12px;
+}
+.load-card p{margin:0;font-size:.9em;color:var(--muted)}
+.load-card p.err{color:var(--ink);line-height:1.8}
+.spinner{
+  width:34px;height:34px;border-radius:50%;
+  border:3px solid var(--line);border-top-color:var(--brand);
+  animation:spin .8s linear infinite;
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+.bar{width:100%;max-width:280px;height:7px;border-radius:99px;background:var(--line);overflow:hidden}
+.bar i{display:block;height:100%;width:8%;background:var(--brand);border-radius:99px;transition:width .25s ease}
