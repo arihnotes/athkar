@@ -178,7 +178,7 @@ main{
   user-select:none;
 }
 .tap-inner .count{
-  font-size:clamp(3.6em,18vw,5.4em);font-weight:700;line-height:1;
+  font-size:clamp(4.2em,22vw,6.4em);font-weight:800;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-1px;
   color:var(--brand);font-variant-numeric:tabular-nums;
 }
 .tap-area.done .tap-inner .count{color:var(--gold)}

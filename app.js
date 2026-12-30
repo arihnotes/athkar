@@ -157,10 +157,10 @@
 
   function dhikrCard(it, sec) {
     var c = state.counters[it.id];
-    var counted = c && c.n ? '<span class="chip">عدّيت ' + ar(c.n) + '</span>' : '';
+    var counted = c && c.n ? '<span class="chip">عدّيت ' + c.n + '</span>' : '';
     var ref = it.ref ? '<span class="chip ref">' + esc(it.ref) + '</span>' : '';
     var src = it.src ? '<span class="chip ref">' + esc(it.src) + '</span>' : '';
-    var count = it.count && it.count > 1 ? '<span class="chip">' + ar(it.count) + ' مرة</span>' : '';
+    var count = it.count && it.count > 1 ? '<span class="chip">' + it.count + ' مرة</span>' : '';
     return '<div class="card">' +
       '<p class="dhikr-text">' + esc(it.text) + '</p>' +
       '<div class="meta">' + count + counted + ref + src + '</div>' +
@@ -219,7 +219,7 @@
   function paintCounter(animate) {
     var area = $('#tapArea'); if (!area) return;
     var n = counterState.n, t = counterState.t;
-    $('#countNum').textContent = ar(n);
+    $('#countNum').textContent = String(n);
     var R = 54, C = 2 * Math.PI * R;
     var bar = $('#ringBar');
     bar.style.strokeDasharray = C;
@@ -227,8 +227,8 @@
     bar.style.strokeDashoffset = String(C * (1 - pct));
     var done = t > 0 && n >= t;
     area.classList.toggle('done', done);
-    $('#countHint').textContent = done ? 'تم بحمد الله ✓' : (n === 0 ? 'دوس على الدايرة' : (t > 0 ? 'من ' + ar(t) : 'بدون حد'));
-    $('#progLine').textContent = t > 0 ? 'الهدف: ' + ar(t) + ' — المتبقي: ' + ar(Math.max(t - n, 0)) : 'بدون عدد محدد';
+    $('#countHint').textContent = done ? 'تم بحمد الله ✓' : (n === 0 ? 'دوس على الدايرة' : (t > 0 ? 'من ' + t : 'بدون حد'));
+    $('#progLine').textContent = t > 0 ? 'الهدف: ' + t + ' — المتبقي: ' + Math.max(t - n, 0) : 'بدون عدد محدد';
     if (animate) { area.classList.remove('pulse'); void area.offsetWidth; area.classList.add('pulse'); }
   }
 
@@ -247,15 +247,15 @@
     var box = el('div');
     var opts = [
       { label: 'العدد الأصلي للذكر', v: (DHIKR[counterState.id].item.count || 1) },
-      { label: '٣٣', v: 33 }, { label: '٣٤', v: 34 }, { label: '١٠٠', v: 100 },
-      { label: '١٠٠٠', v: 1000 }, { label: 'بدون حد', v: 0 }
+      { label: '33', v: 33 }, { label: '34', v: 34 }, { label: '100', v: 100 },
+      { label: '1000', v: 1000 }, { label: 'بدون حد', v: 0 }
     ];
     opts.forEach(function (o) {
       var row = el('div', 'opt' + (counterState.t === o.v ? ' sel' : ''),
-        '<span>' + o.label + '</span><span class="v">' + (o.v ? ar(o.v) : '∞') + '</span>');
+        '<span>' + o.label + '</span><span class="v">' + (o.v ? o.v : '∞') + '</span>');
       row.addEventListener('click', function () {
         counterState.t = o.v; setCounter(counterState); paintCounter(false); closeSheet();
-        toast(o.v ? 'العدد: ' + ar(o.v) : 'بدون حد');
+        toast(o.v ? 'العدد: ' + o.v : 'بدون حد');
       });
       box.appendChild(row);
     });
@@ -265,7 +265,7 @@
     btn.addEventListener('click', function () {
       var v = parseInt(inp.value, 10);
       if (!v || v < 1) { toast('اكتب عدد صحيح'); return; }
-      counterState.t = v; setCounter(counterState); paintCounter(false); closeSheet(); toast('العدد: ' + ar(v));
+      counterState.t = v; setCounter(counterState); paintCounter(false); closeSheet(); toast('العدد: ' + v);
     });
     row.appendChild(inp); row.appendChild(btn); box.appendChild(row);
     openSheet('العدد', box);
