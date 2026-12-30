@@ -1,4 +1,4 @@
-const VERSION = 'sibha-v6';
+const VERSION = 'sibha-v7';
 const CACHE = VERSION;
 const FILES = [
   './',
