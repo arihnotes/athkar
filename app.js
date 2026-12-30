@@ -391,7 +391,8 @@
       '<p>مفيش إعلانات، ومفيش تسجيل، ومفيش أي بيانات بتخرج من جهازك. العدّادات وإعداداتك محفوظة على جهازك بس.</p>' +
       '<h3>المصادر</h3>';
     (DATA.sources || []).forEach(function (s) {
-      html += '<div class="src-card"><b>' + esc(s.name) + '</b><span>' + esc(s.detail) + '</span></div>';
+      var link = s.url ? ' <a href="' + s.url + '" target="_blank" rel="noopener">' + esc(s.url_label || s.url) + '</a>' : '';
+      html += '<div class="src-card"><b>' + esc(s.name) + '</b><span>' + esc(s.detail) + link + '</span></div>';
     });
     html += '<h3>الاستخدام</h3>' +
       '<p>من أي ذكر اضغط «سبّح» تفتح السبحة. دوس على الدايرة عشان تعد، وزر «تصفير» يرجّع العدّاد من الأول، وزر «العدد» بيخليك تحدد العدد اللي عايز توصله (٣٣، ١٠٠، ١٠٠٠، أو عدد مخصص).</p>' +
