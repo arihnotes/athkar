@@ -1,5 +1,6 @@
-const CACHE = 'sibha-v2';
-const ASSETS = [
+const VERSION = 'sibha-v3';
+const CACHE = VERSION;
+const FILES = [
   './',
   'index.html',
   'style.css',
@@ -11,16 +12,22 @@ const ASSETS = [
   'icons/icon-512.png',
   'icons/icon-maskable-512.png'
 ];
+const ASSETS = FILES.map(f => f.indexOf('?') >= 0 ? f : f + '?v=' + VERSION);
 
 self.addEventListener('install', e => {
   e.waitUntil(
-    caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE)
+      .then(c => Promise.all(ASSETS.map(u => fetch(new Request(u, { cache: 'reload' }))
+        .then(r => { if (r && r.ok) return c.put(u, r); })
+        .catch(() => {}))))
+      .then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', e => {
   e.waitUntil(
-    caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+    caches.keys()
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -35,15 +42,16 @@ self.addEventListener('fetch', e => {
     e.respondWith(
       fetch(req).then(res => {
         const copy = res.clone();
-        caches.open(CACHE).then(c => c.put('index.html', copy)).catch(() => {});
+        caches.open(CACHE).then(c => c.put('index.html?v=' + VERSION, copy)).catch(() => {});
         return res;
-      }).catch(() => caches.match('index.html').then(r => r || caches.match('./')))
+      }).catch(() => caches.match('index.html?v=' + VERSION, { ignoreSearch: true })
+        .then(r => r || caches.match('./', { ignoreSearch: true })))
     );
     return;
   }
 
   e.respondWith(
-    caches.match(req).then(hit => {
+    caches.match(req, { ignoreSearch: true }).then(hit => {
       if (hit) return hit;
       return fetch(req).then(res => {
         if (res && res.ok) {
