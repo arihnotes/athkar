@@ -80,6 +80,7 @@
     var h = location.hash.replace(/^#/, '');
     var parts = h.split('/').filter(Boolean);
     var view = $('#view');
+    closeSheet();
     window.onscroll = null;
     $('#backBtn').hidden = parts.length === 0;
     window.scrollTo(0, 0);
