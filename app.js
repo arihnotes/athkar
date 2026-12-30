@@ -124,8 +124,11 @@
     if (state.lastRead) {
       var s = QURAN[state.lastRead.s - 1];
       if (s) {
-        html += '<div class="section-head" style="margin-top:14px"><div class="src">آخر قراءة: ' +
-          s.name + ' — الآية ' + ar(state.lastRead.a) + '</div></div>';
+        html += '<a class="row" href="#/q/' + state.lastRead.s + '/' + state.lastRead.a + '" style="margin-top:14px">' +
+          '<span class="num">' + ar(state.lastRead.s) + '</span>' +
+          '<span class="body"><span class="t">متابعة القراءة</span>' +
+          '<span class="s">سورة ' + s.name + ' — الآية ' + ar(state.lastRead.a) + '</span></span>' +
+          '<span class="chev"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span></a>';
       }
     }
     view.innerHTML = html;
@@ -224,7 +227,7 @@
     bar.style.strokeDashoffset = String(C * (1 - pct));
     var done = t > 0 && n >= t;
     area.classList.toggle('done', done);
-    $('#countHint').textContent = done ? 'تم بحمد الله ✓' : (t > 0 ? 'من ' + ar(t) : 'بدون حد');
+    $('#countHint').textContent = done ? 'تم بحمد الله ✓' : (n === 0 ? 'دوس على الدايرة' : (t > 0 ? 'من ' + ar(t) : 'بدون حد'));
     $('#progLine').textContent = t > 0 ? 'الهدف: ' + ar(t) + ' — المتبقي: ' + ar(Math.max(t - n, 0)) : 'بدون عدد محدد';
     if (animate) { area.classList.remove('pulse'); void area.offsetWidth; area.classList.add('pulse'); }
   }
