@@ -116,8 +116,8 @@
       html += '<a class="tile" href="#/s/' + t.id + '"><span class="em">' + t.em + '</span>' +
         '<span class="t">' + t.t + '</span><span class="s">' + t.s + '</span></a>';
     });
-    html += '<a class="tile wide" href="#/q"><span class="em">📖</span><span><span class="t">القرآن الكريم</span>' +
-      '<span class="s" style="display:block">١١٤ سورة · نص تنزيل العثماني</span></span></a>';
+    html += '<a class="tile" href="#/q"><span class="em">📖</span><span class="t">القرآن الكريم</span>' +
+      '<span class="s">١١٤ سورة · نص عثماني</span></a>';
     html += '<a class="tile wide" href="#/about"><span class="em">ℹ️</span><span><span class="t">عن التطبيق والمصادر</span>' +
       '<span class="s" style="display:block">مصدر كل نص، وطريقة التثبيت</span></span></a>';
     html += '</div>';
